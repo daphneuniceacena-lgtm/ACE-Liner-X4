@@ -103,6 +103,3 @@ line_follower.ino   main sketch
 README.md           this file
 ```
 
-## Credits
-
-Board documentation and schematic: [Microbot Philippines](https://facebook.com/microbot.ph).
