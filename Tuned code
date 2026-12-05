@@ -1,0 +1,372 @@
+
+/*
+  =====================================================
+       MICROBOT ROVER v1.7
+       BALANCED-SPEED LINE FOLLOWER
+  =====================================================
+
+  Controller : Arduino Nano
+  Motor Driver: TB6612FNG
+  Motors     : N20 12V 1000RPM
+  Battery    : 3S 11.1V LiPo
+
+  SENSOR CONFIGURATION:
+  Left   : A3
+  Center : A2
+  Right  : A1
+
+  FEATURES:
+  - Low-speed line following
+  - Improved curve correction
+  - Differential steering
+  - Sharp-turn handling
+  - Automatic line recovery
+*/
+
+// =====================================================
+// MOTOR PINS
+// =====================================================
+
+const int PWMA = 6;
+const int AIN1 = 9;
+const int AIN2 = 10;
+
+const int PWMB = 5;
+const int BIN1 = 11;
+const int BIN2 = 3;
+
+// Motor direction
+const bool LEFT_INVERT  = false;
+const bool RIGHT_INVERT = false;
+
+
+// =====================================================
+// SENSOR CONFIGURATION
+// =====================================================
+
+const int pins[3] = {
+  A3,  // Left
+  A2,  // Center
+  A1   // Right
+};
+
+// true = black line reads HIGH
+const bool LINE_IS_HIGH = true;
+
+
+// =====================================================
+// SPEED SETTINGS
+// =====================================================
+
+// Forward movement
+const int Speed = 40;
+
+// Gentle curve correction
+const int gentleInner = 22;
+const int gentleOuter = 50;
+
+// Sharp curve correction
+const int sharpInner = -10;
+const int sharpOuter = 55;
+
+// Line recovery
+const int searchInner = -10;
+const int searchOuter = 55;
+
+// Gap handling
+const unsigned long GAP_MS = 150;
+
+
+// =====================================================
+// VARIABLES
+// =====================================================
+
+// -1 = last turned left
+//  1 = last turned right
+//  0 = no previous direction
+
+int lastMove = 0;
+
+unsigned long lostSince = 0;
+
+
+// =====================================================
+// MOTOR CONTROL
+// =====================================================
+
+void driveMotor(
+  int in1,
+  int in2,
+  int pwm,
+  int speed,
+  bool invert
+) {
+
+  if (invert) {
+    speed = -speed;
+  }
+
+  speed = constrain(speed, -255, 255);
+
+  if (speed > 0) {
+
+    digitalWrite(in1, HIGH);
+    digitalWrite(in2, LOW);
+
+  }
+  else if (speed < 0) {
+
+    digitalWrite(in1, LOW);
+    digitalWrite(in2, HIGH);
+
+  }
+  else {
+
+    digitalWrite(in1, LOW);
+    digitalWrite(in2, LOW);
+
+  }
+
+  analogWrite(pwm, abs(speed));
+}
+
+
+void drive(int left, int right) {
+
+  // Left motor
+  driveMotor(
+    AIN1,
+    AIN2,
+    PWMA,
+    left,
+    LEFT_INVERT
+  );
+
+  // Right motor
+  driveMotor(
+    BIN1,
+    BIN2,
+    PWMB,
+    right,
+    RIGHT_INVERT
+  );
+}
+
+
+// =====================================================
+// SENSOR READING
+// =====================================================
+
+bool readSensor(int pin) {
+
+  bool value = digitalRead(pin);
+
+  return LINE_IS_HIGH ? value : !value;
+}
+
+
+// =====================================================
+// STEERING FUNCTIONS
+// =====================================================
+
+void turnLeftGentle() {
+
+  drive(gentleInner, gentleOuter);
+
+  lastMove = -1;
+}
+
+
+void turnRightGentle() {
+
+  drive(gentleOuter, gentleInner);
+
+  lastMove = 1;
+}
+
+
+void turnLeftSharp() {
+
+  drive(sharpInner, sharpOuter);
+
+  lastMove = -1;
+}
+
+
+void turnRightSharp() {
+
+  drive(sharpOuter, sharpInner);
+
+  lastMove = 1;
+}
+
+
+// =====================================================
+// SETUP
+// =====================================================
+
+void setup() {
+
+  // Left motor
+  pinMode(PWMA, OUTPUT);
+  pinMode(AIN1, OUTPUT);
+  pinMode(AIN2, OUTPUT);
+
+  // Right motor
+  pinMode(PWMB, OUTPUT);
+  pinMode(BIN1, OUTPUT);
+  pinMode(BIN2, OUTPUT);
+
+  // Sensors
+  for (int i = 0; i < 3; i++) {
+
+    pinMode(pins[i], INPUT_PULLUP);
+
+  }
+
+  // Stop motors before starting
+  drive(0, 0);
+
+  delay(1000);
+}
+
+
+// =====================================================
+// MAIN LOOP
+// =====================================================
+
+void loop() {
+
+  // Read sensors
+  bool l = readSensor(pins[0]);
+  bool c = readSensor(pins[1]);
+  bool r = readSensor(pins[2]);
+
+
+  // ---------------------------------------------------
+  // CENTER ONLY: STRAIGHT
+  // ---------------------------------------------------
+
+  if (!l && c && !r) {
+
+    lostSince = 0;
+
+    drive(Speed, Speed);
+
+  }
+
+
+  // ---------------------------------------------------
+  // LEFT + CENTER: GENTLE LEFT
+  // ---------------------------------------------------
+
+  else if (l && c && !r) {
+
+    lostSince = 0;
+
+    turnLeftGentle();
+
+  }
+
+
+  // ---------------------------------------------------
+  // LEFT ONLY: SHARP LEFT
+  // ---------------------------------------------------
+
+  else if (l && !c && !r) {
+
+    lostSince = 0;
+
+    turnLeftSharp();
+
+  }
+
+
+  // ---------------------------------------------------
+  // CENTER + RIGHT: GENTLE RIGHT
+  // ---------------------------------------------------
+
+  else if (!l && c && r) {
+
+    lostSince = 0;
+
+    turnRightGentle();
+
+  }
+
+
+  // ---------------------------------------------------
+  // RIGHT ONLY: SHARP RIGHT
+  // ---------------------------------------------------
+
+  else if (!l && !c && r) {
+
+    lostSince = 0;
+
+    turnRightSharp();
+
+  }
+
+
+  // ---------------------------------------------------
+  // ALL THREE: CROSSING
+  // ---------------------------------------------------
+
+  else if (l && c && r) {
+
+    lostSince = 0;
+
+    drive(Speed, Speed);
+
+  }
+
+
+  // ---------------------------------------------------
+  // NO SENSORS: LINE LOST
+  // ---------------------------------------------------
+
+  else if (!l && !c && !r) {
+
+    if (lostSince == 0) {
+
+      lostSince = millis();
+
+    }
+
+    // Continue forward briefly across small gaps
+    if (millis() - lostSince < GAP_MS) {
+
+      drive(Speed, Speed);
+
+    }
+
+    // Search toward the previous left direction
+    else if (lastMove < 0) {
+
+      drive(searchInner, searchOuter);
+
+    }
+
+    // Search toward the previous right direction
+    else {
+
+      drive(searchOuter, searchInner);
+
+    }
+
+  }
+
+
+  // ---------------------------------------------------
+  // LEFT + RIGHT WITHOUT CENTER
+  // ---------------------------------------------------
+
+  else {
+
+    lostSince = 0;
+
+    drive(Speed, Speed);
+
+  }
+
+}
